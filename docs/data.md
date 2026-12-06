@@ -1,10 +1,10 @@
-# 视频、标注与评测
+# Videos, annotations and evaluation
 
-[返回 README](../README.md) · [训练方法](method.md)
+[Back to the README](../README.md) · [Training methods](method.md)
 
-## 训练数据目录
+## Training data
 
-从 [NExT-QA 发布页](https://github.com/doc-doc/NExT-QA)下载多选题的 `train.csv`、`map_vid_vidorID.json` 和 NExTVideo。从 [STAR 发布页](https://github.com/csbobby/STAR_Benchmark)下载 `STAR_train.json` 和 Charades 480p 原始视频。保持发布方的文件名和映射关系。
+Download the multiple-choice `train.csv`, `map_vid_vidorID.json` and NExTVideo files from [NExT-QA](https://github.com/doc-doc/NExT-QA). Follow the [STAR instructions](https://github.com/csbobby/STAR_Benchmark) to obtain `STAR_train.json` and the original 480p Charades videos. Keep the original filenames and directory structure so the annotations resolve to the right videos.
 
 ```text
 data/
@@ -12,55 +12,61 @@ data/
 │   ├── train.csv
 │   └── map_vid_vidorID.json
 ├── NExTVideo/
-│   └── <映射表中的相对路径>.mp4
+│   └── <relative path from the mapping file>.mp4
 ├── star/
 │   └── STAR_train.json
 └── Charades_v1_480/
     └── <video_id>.mp4
 ```
 
-`helo prepare` 读取 NExT-QA 的 `video,qid,question,a0…a4,answer,type` 列，按映射表查找原始视频。STAR 使用标注中的 `start`、`end` 裁定可见时间段。同一 Charades 文件的不同片段共享视频标识。转换命令见 [README](../README.md#准备数据)。
+For NExT-QA, `helo prepare` reads the `video`, `qid`, `question`, `a0` through `a4`, `answer` and `type` columns, then looks up each video in the mapping file. For STAR, it uses the annotated `start` and `end` times to restrict the visible interval. All clips from the same Charades file share one source video ID.
 
-## JSONL 约定
+```bash
+helo prepare --nextqa data/nextqa --next-videos data/NExTVideo \
+  --star data/star --star-videos data/Charades_v1_480 --out data/pool.jsonl
+```
 
-UTF-8 编码，每行一道题。训练和验证要求有答案，预测可以省略。清单中的文件路径可用绝对路径，也可相对于该清单。转换脚本输出绝对路径。
+## JSONL format
 
-| 字段 | 类型 | 内容 |
+Use one UTF-8 JSON object per question. Training, validation and scoring require a reference answer. For prediction, you can omit it. Paths may be absolute or relative to the manifest's directory. The converters write absolute paths.
+
+| Field | Type | Meaning |
 | --- | --- | --- |
-| `id` | 字符串 | 同一清单内唯一的题号 |
-| `video_id` | 字符串 | 原视频的稳定标识。同一原片剪出的片段应使用相同标识 |
-| `suite` | 字符串 | [配置](../configs/paper.toml)的 `suites` 中的名称，自有视频用 `custom` |
-| `video` | 字符串 | 视频文件，或按文件名排序的零填充 `.jpg` 序列所在目录 |
-| `question` | 字符串 | 问题正文 |
-| `options` | 字符串数组 | 依照选项顺序填写正文，字母由程序分配 |
-| `answer` | 字符串 | 单个大写选项字母 |
-| `start`、`end` | 数值 | 原片时间轴上的秒数，省略表示整段视频 |
-| `fps` | 数值 | 仅帧目录使用，每秒帧数 |
-| `subtitles` | 数组 | 每段含 `start`、`end` 和 `text`，时间相对于片段起点 |
-| `category` | 字符串 | 任务名称，MLVU 逐任务统计使用此字段 |
+| `id` | String | Unique question ID within the manifest |
+| `video_id` | String | Stable source video ID shared by all clips from that recording |
+| `suite` | String | A name from the `suites` section of the [configuration](../configs/paper.toml). Use `custom` for your own videos |
+| `video` | String | Video file or directory of zero-padded `.jpg` frames sorted by filename |
+| `question` | String | Question text |
+| `options` | Array of strings | Option text in order. HELO assigns letters starting at A |
+| `answer` | String | One uppercase option letter |
+| `start`, `end` | Numbers | Boundaries in seconds on the source timeline. Omit both for the full video |
+| `fps` | Number | Frames per second, required only for frame directories |
+| `subtitles` | Array | Entries containing `start`, `end` and `text`, with times relative to the start of the clip |
+| `category` | String | Task name used for per-task MLVU results |
 
-例如，一个从原片第 120 秒开始的问题可写为
+This example uses a 25-second clip that starts two minutes into the source video.
 
 ```json
 {"id":"talk-7","video_id":"talk","suite":"custom","video":"video/talk.mp4","start":120,"end":145,"question":"Which day does the speaker mention?","options":["Monday","Tuesday"],"subtitles":[{"start":1.2,"end":2.8,"text":"See you on Tuesday"}],"answer":"B"}
 ```
 
-此时工具看到的有效时间为 0 至 25 秒。证据中的 1.2 秒对应原片的 121.2 秒。模型输入只含问题、选项、视频时长、技能和工具返回的观察。参考答案与标注中的事件定位信息不进入策略提示。
+The tools see a timeline from 0 to 25 seconds. Evidence at 1.2 seconds corresponds to 121.2 seconds in the source. The policy sees the question, options, clip duration, skills, tool instructions and observations. Reference answers and annotated event locations stay out of its prompt.
 
-### 划分与防泄漏
+### Split discipline
 
-- `train` 只接受 `NExT-QA` 和 `STAR` 两种来源。官方训练池由 `helo prepare` 从两个指定的训练标注文件构建。
-- `val` 用于编辑晋级与策略选择。可以提供自己的固定清单，也可以显式运行 `helo split` 按原片预留验证视频。
-- `eval` 仅用于最终报告。训练开始前会比较三个集合的 `video_id` 和解析后的视频路径。复制、重编码或重新命名的视频需沿用同一标识。程序不做视频内容指纹比对。
-- 多个数据集可能引用同一条网络视频。合并清单前请统一相同原片的标识，冻结划分后再开始实验。
+- **Training** accepts only `NExT-QA` and `STAR`. Use `helo prepare` to build the pool from the two official training annotation files.
+- **Validation** determines which edits and policy checkpoints to keep. Supply a fixed manifest or reserve whole source videos with `helo split`.
+- **Evaluation** is reserved for final reporting. Before training, HELO compares both `video_id` and resolved media paths across all three splits. It does not fingerprint video content.
 
-## 评测集转换
+Different datasets can refer to the same online recording. Assign the same source ID to copies, re-encodings, renamed files and clips before combining manifests. Freeze the splits before starting an experiment.
 
-安装 `pip install -e '.[benchmarks]'` 后在仓库根目录运行。目录名称可以自行调整。所有命令只转换本地标注，视频需按发布方的许可获取。每次调用写入一个清单，按需在转换后拼接。
+## Benchmark conversion
 
-### MVBench 与 MLVU
+Run `python -m pip install -e '.[benchmarks]'` from the repository root. The commands below convert local annotations and write one manifest per invocation. Obtain the videos under each publisher's terms and adjust the paths to match your directories.
 
-[MVBench](https://github.com/OpenGVLab/Ask-Anything/blob/main/video_chat2/MVBENCH.md) 和 [MLVU](https://github.com/JUNJIE99/MLVU) 的多选任务每个任务一个 JSON 数组。传入该任务的实际媒体根目录和含 `video`、`question`、`candidates`、`answer` 的标注。部分 MVBench 任务有时间边界。帧目录还需显式指定实际 `--fps`。
+### MVBench and MLVU
+
+[MVBench](https://github.com/OpenGVLab/Ask-Anything/blob/main/video_chat2/MVBENCH.md) and [MLVU](https://github.com/JUNJIE99/MLVU) use one JSON array per multiple-choice task. Pass the task's media directory and an annotation file containing `video`, `question`, `candidates` and `answer`. Some MVBench tasks also specify clip boundaries. For frame directories, supply the actual frame rate with `--fps`.
 
 ```bash
 python -m helo.benchmarks MVBench --annotations data/mv/json/action_sequence.json \
@@ -69,20 +75,20 @@ python -m helo.benchmarks MLVU --annotations data/mlvu/json/1_plotQA.json \
   --videos data/mlvu/video/1_plotQA --out data/mlvu-plot.jsonl
 ```
 
-每项任务的文件名会写入 `category`。复现实验时合并全部预先选定的多选任务。开放式生成任务不参与这个评分器。
+The converter uses the annotation filename without its extension as `category`. Combine the manifests for all multiple-choice tasks selected for the experiment. The scorer excludes open-ended generation tasks.
 
 ### EgoSchema
 
-[EgoSchema](https://github.com/egoschema/EgoSchema) 提供全量问题和公开子集的答案。给出 `--answers` 时仅导出有答案的子集，省略时导出全部无标签问题，用于 `helo predict`。
+[EgoSchema](https://github.com/egoschema/EgoSchema) provides the full question set and answers for a public subset. Supplying `--answers` exports only that labeled subset. Omit the flag to export the full unlabeled set for `helo predict`.
 
 ```bash
 python -m helo.benchmarks EgoSchema --annotations data/ego/questions.json \
   --answers data/ego/subset_answers.json --videos data/ego/videos --out data/ego.jsonl
 ```
 
-### Video-MME 与 Video-MME-v2
+### Video-MME and Video-MME-v2
 
-[Video-MME](https://huggingface.co/datasets/lmms-lab/Video-MME) 使用 `videoID.mp4` 和同名 SRT。[Video-MME-v2](https://github.com/MME-Benchmarks/Video-MME-v2) 使用三位视频编号命名的 MP4 和词级 JSONL。两者都可省略 `--subtitles` 关闭字幕来源。保持同一实验的字幕条件一致。v2 的分组指标要求保留每个视频的完整四道问题。
+[Video-MME](https://huggingface.co/datasets/lmms-lab/Video-MME) pairs `<videoID>.mp4` with a matching SRT file. [Video-MME-v2](https://github.com/MME-Benchmarks/Video-MME-v2) uses three-digit video IDs for both MP4 videos and word-level JSONL subtitles. Omit `--subtitles` to disable subtitle access. Keep the subtitle setting consistent across runs. The v2 group metric requires all four questions for each video.
 
 ```bash
 python -m helo.benchmarks Video-MME --annotations data/mme/test.parquet \
@@ -91,9 +97,9 @@ python -m helo.benchmarks Video-MME-v2 --annotations data/mme2/test.parquet \
   --videos data/mme2/videos --subtitles data/mme2/subtitle --out data/mme2.jsonl
 ```
 
-### LongVideoBench 与 LVBench
+### LongVideoBench and LVBench
 
-[LongVideoBench](https://github.com/longvideobench/LongVideoBench) 的候选项索引从 0 开始。带字幕时按标注的时间偏移对齐片段。测试标注若没有 `correct_choice`，使用 `predict`。[LVBench](https://github.com/zai-org/LVBench) 使用 `video_info.meta.jsonl` 和 `<key>.mp4`。转换器将问题末尾的 `(A)`、`(B)` 等选项拆开。
+[LongVideoBench](https://github.com/longvideobench/LongVideoBench) indexes options from zero. HELO applies the annotated subtitle offset to align the text with the clip. Use `helo predict` when test annotations omit `correct_choice`. [LVBench](https://github.com/zai-org/LVBench) pairs `video_info.meta.jsonl` with `<key>.mp4` files. The converter extracts the choices labeled `(A)`, `(B)` and so on from the question text.
 
 ```bash
 python -m helo.benchmarks LongVideoBench --annotations data/long/lvb_val.json \
@@ -102,24 +108,24 @@ python -m helo.benchmarks LVBench --annotations data/lv/video_info.meta.jsonl \
   --videos data/lv/videos --out data/lv.jsonl
 ```
 
-### 合并与评分
+### Combine manifests and score predictions
 
-下面是合并两个带标签套件的示例。相同的任务文件只拼接一次。训练使用的 `--eval` 与最终评测的 `--input` 应指向同一份冻结清单。
+This example combines two labeled suites. Include each task file once. Use the same frozen manifest for `--eval` during training and `--input` during final evaluation.
 
 ```bash
 cat data/long.jsonl data/lv.jsonl > data/eval.jsonl
 helo evaluate --input data/eval.jsonl --bundle runs/helo/selected.json --out runs/report
 ```
 
-## 指标
+## Metrics
 
-| 字段 | 定义 |
+| Field | Definition |
 | --- | --- |
-| `micro.accuracy` | 所有题等权的字母精确匹配率，未作答计错 |
-| `suites` | 各套件的准确率、平均证据数、有效引用率、协议违规次数、成本和奖励 |
-| `macro_accuracy` | 当前清单各套件逐题准确率的算术平均 |
-| `five_suite_mean` | 同时存在 MVBench、Video-MME、LongVideoBench、LVBench、MLVU 时，取这五组的等权均值 |
-| `mlvu_m_avg` | MLVU 各多选任务准确率的等权均值，逐任务明细在 `mlvu_task_accuracy` |
-| `video_mme_v2_group_score` | 按[发布方的分组规则](https://github.com/MME-Benchmarks/Video-MME-v2/blob/main/evaluation/test_video_mme_v2.py)计算相关性与逻辑依赖得分，归一化至 0–1 |
+| `micro.accuracy` | Exact letter match across all questions, with equal weight per question. Unanswered questions count as errors |
+| `suites` | Per-suite accuracy, mean evidence count, valid citation rate, protocol violations, cost and reward |
+| `macro_accuracy` | Unweighted mean of the suite accuracies in the manifest |
+| `five_suite_mean` | Unweighted mean for MVBench, Video-MME, LongVideoBench, LVBench and MLVU when all five are present |
+| `mlvu_m_avg` | Unweighted mean accuracy across MLVU multiple-choice tasks. See `mlvu_task_accuracy` for individual scores |
+| `video_mme_v2_group_score` | Relevance and logical dependency scores under the [publisher's group scoring rules](https://github.com/MME-Benchmarks/Video-MME-v2/blob/main/evaluation/test_video_mme_v2.py), normalized to 0–1 |
 
-报告成绩时请注明数据版本、视频覆盖范围、字幕设置和划分。五套件均值只定义聚合方式，无法证明数据与论文的官方协议一致。EgoSchema 和 Video-MME-v2 的结果单独列出。隐藏标签的评测按发布方要求提交预测。
+When reporting results, specify the dataset versions, video coverage, subtitle settings and splits. The five-suite mean describes how scores were averaged. Confirm that the data and evaluation protocol match the paper before comparing results. Report EgoSchema and Video-MME-v2 separately. For hidden labels, follow the publisher's prediction submission instructions.

@@ -1,10 +1,10 @@
-# 训练方法与复现说明
+# Training and reproduction notes
 
-[返回 README](../README.md) · [数据准备](data.md) · [完整参数](../configs/paper.toml)
+[Back to the README](../README.md) · [Data preparation](data.md) · [Full configuration](../configs/paper.toml)
 
-## 一条轨迹如何产生
+## How a trajectory works
 
-[运行环境](../helo/runtime.py)以问题中的触发词选择任务技能，只给策略展示这项任务、它能打开的技能摘要和当前可用工具。策略每轮生成一条动作。以下是可执行的动作语法示例，用于说明消息顺序。
+The [runtime](../helo/runtime.py) matches trigger words in the question to a task skill. The policy sees the selected task, summaries of the skills it can open, and the tools available for this video. It emits one action per turn. These four actions illustrate the sequence for the demo video.
 
 ```text
 OPEN detail compare
@@ -13,75 +13,75 @@ THINK clear e1 | The square is blue in the final frames.
 ANSWER B e1
 ```
 
-1. `OPEN` 打开一个感知技能和一个逻辑技能，此后模型能读取它们的完整步骤与失败模式。
-2. `LOOK` 在指定秒数范围内调用工具。第四个参数为帧数，纯文本和音频工具填 0。观察按顺序写为 `e1`、`e2` 等，图像随工具响应进入上下文。
-3. `THINK` 用逗号分隔的已登记 ID 支持中间判断。判断状态为 `uncertain` 或 `conflict` 时，需要再次获取观察。
-4. `ANSWER` 只能提交有效选项，引用范围限于已通过任务要求的明确判断。缺少必需模态或引用无效时，环境记录违规。本轮无有效答案则继续到动作上限。
+1. `OPEN` selects one perception skill and one logic skill. The model can now read their full procedures and known failure modes.
+2. `LOOK` calls a tool over a time window in seconds. The fourth argument is the frame count. Use 0 for text and audio tools. The runtime assigns each observation an ID such as `e1` or `e2` and adds any images to the conversation alongside the tool response.
+3. `THINK` cites a comma-separated list of registered IDs to support an intermediate judgment. An `uncertain` or `conflict` judgment requires a new observation.
+4. `ANSWER` submits one valid option letter. It may cite only evidence from a `clear` judgment that satisfies the task requirements. The runtime records a violation for invalid citations or missing required modalities. The trajectory ends when the runtime accepts an answer or the action budget runs out.
 
-[技能文件](../configs/library.json)中的 `skills` 保存技能 ID、层级、触发条件、步骤、失败模式、工具、输入、输出、版本、父版本与状态。`relations` 控制每项任务允许打开哪些感知和逻辑技能。任务输入中的 `|` 表示同一要求可接受的模态，数组中各项均须满足。门控验证来源、引用和模态，语义正确性依赖模型和观察本身。
+In the [skill library](../configs/library.json), `skills` stores each skill's ID, layer, triggers, procedure, failure modes, tools, inputs, outputs, version, parent version, and status. The `relations` map lists which perception and logic skills each task can open. Every element of the task's `inputs` array must be satisfied. Within one element, `|` separates alternative modalities. The gate checks provenance, citations, and modality coverage. The quality of the observations and the model's interpretation still determine whether the answer is correct.
 
-### 工具与资源
+### Tools and frame budgets
 
-| 工具 | 操作 |
+| Tool | Operation |
 | --- | --- |
-| `survey` | 按套件策略先粗采样，再细查变化较大的区间 |
-| `frames`、`clip` | 区间等距帧，或以区间中点为中心按原始帧率采样的短片段 |
-| `crop` | 使用归一化到 0–1000 的左上和右下坐标，如 `LOOK crop 0 4 3 \| 100 100 700 900` |
-| `ocr`、`asr`、`subtitles` | 读屏、FFmpeg 切分音频后用 Whisper 转录、读取与窗口重叠的字幕 |
-| `event`、`tvg`、`vg` | 让固定视觉模型在采样帧中定位事件、描述对应的区间或目标区域 |
+| `survey` | Sample a coarse grid, then inspect intervals with larger changes using the suite's sampling strategy. |
+| `frames`, `clip` | Sample evenly within the interval or take a short sequence centered on its midpoint at the source frame rate. |
+| `crop` | Inspect a region using top-left and bottom-right coordinates scaled to 0–1000, as in `LOOK crop 0 4 3 \| 100 100 700 900`. |
+| `ocr`, `asr`, `subtitles` | Read visible text, transcribe an FFmpeg audio segment with Whisper, or retrieve subtitles that overlap the window. |
+| `event`, `tvg`, `vg` | Use the frozen vision model to locate an event, a time interval matching a description, or a target region in the sampled frames. |
 
-每条轨迹共享帧预算。套件预算和 `survey` 的采样方式来自附录表 A3。
+All tool calls within a trajectory share one frame budget. The limits and `survey` strategies follow Appendix Table A3.
 
-| 套件 | 帧上限 | 采样方式 |
+| Suite | Frame limit | Sampling strategy |
 | --- | ---: | --- |
-| MVBench | 64 | 均匀采样与事件细查 |
-| EgoSchema | 96 | 均匀采样与事件细查 |
-| Video-MME | 96 | 均匀采样与场景切换 |
-| Video-MME-v2 | 128 | 事件细查与 OCR |
-| LongVideoBench、LVBench | 160 | 分层采样 |
-| MLVU | 144 | 分层采样 |
+| MVBench | 64 | Uniform sampling with event refinement |
+| EgoSchema | 96 | Uniform sampling with event refinement |
+| Video-MME | 96 | Uniform sampling with scene changes |
+| Video-MME-v2 | 128 | Event refinement with OCR |
+| LongVideoBench, LVBench | 160 | Hierarchical sampling |
+| MLVU | 144 | Hierarchical sampling |
 
-## HSSO 与算法 1
+## HSSO and Algorithm 1
 
-[HSSO 实现](../helo/hsso.py)在每轮固定策略，按下列顺序更新外部技能库。
+[Hierarchical Skill Self-Optimization](../helo/hsso.py) holds the policy fixed while updating the external skill library. Each round follows five steps.
 
-1. 每题收集 1 条轨迹，最多 16 次动作。固定裁判在生成结束后读取参考答案和轨迹，标记感知、逻辑或任务层的失败步骤。没有对应步骤的诊断只写入日志。
-2. 按任务、层级和答案空间分桶。用观察指纹和动作转移聚类，子模式和聚类阈值分别为 0.82、0.86。每簇至多保留 8 条失败轨迹，与相似度至少 0.60 的至多 4 条成功轨迹对照。
-3. 提炼经验，检索同层技能。相似度至少 0.82 时修改现有技能，低于 0.55 时创建新技能，中间区间由结构判断决定。能力越界、答案捷径和无依据的编辑不能进入候选库。
-4. 在相同验证题上运行旧库和候选库。将单题精确匹配率差值均分给候选轨迹打开过的不同编辑项。累加得到每项贡献，移除贡献小于等于零的编辑，重建并重新评测。
-5. 只有平均增益至少 0.02、且降幅达到 0.30 的题目数为零时，才采用新库。保留下来的版本进入后续轮次。裁判不参与验证分数计算。
+1. Collect one trajectory per question, allowing up to 16 actions. After generation, a frozen judge reads the reference answer and trajectory and identifies failed perception, logic, or task steps. Diagnoses without a matching step remain in the audit log and cannot trigger edits.
+2. Group failures by task, layer, and answer space. Cluster them by observation fingerprints and action transitions, using thresholds of 0.82 for subpatterns and 0.86 for clusters. Keep up to eight failures per cluster and contrast them with up to four successful traces with similarity of at least 0.60.
+3. Extract a lesson and retrieve skills in the same layer. Patch the closest skill at similarity 0.82 or above. Create a skill below 0.55. Between these thresholds, use the structural review to decide. Reject edits that exceed the layer's authority, encode answer shortcuts, or lack support in the cited failures.
+4. Evaluate the original and candidate libraries on the same validation questions. For each question, divide the change in exact-match score equally among the distinct edited skills opened in the candidate trajectory. Sum each edit's contributions, remove edits with a total at or below zero, rebuild the library, and evaluate it again.
+5. Promote the rebuilt library only if mean accuracy improves by at least 0.02 and no question's score drops by 0.30 or more. Carry the selected library into the next round. Validation scores come from exact match, independently of the judge.
 
-## HPO 与算法 2
+## HPO and Algorithm 2
 
-[采样与更新](../helo/hpo.py)以固定技能库重新收集同题轨迹。每题 8 条、每条最多 6 次动作。采样温度 0.7，top-p 0.90，top-k 50，每次生成最多 768 个 token。参考答案仅在轨迹结束后参与[评分与归因](../helo/reward.py)。
+[Hierarchical Policy Optimization](../helo/hpo.py) freezes the selected library and samples fresh groups of eight trajectories per question, each with up to six actions. Sampling uses temperature 0.7, top-p 0.90, top-k 50, and a cap of 768 tokens per generation. The reference answer enters [scoring and attribution](../helo/reward.py) only after the trajectory ends.
 
-每条轨迹的奖励是字母精确匹配值减去违规和资源代价。令 $z$ 为正确性、$V$ 为违规次数、$C$ 为资源成本，则
+Let $z$ be the exact-match score for the option letter, $V$ the number of protocol violations, and $C$ the resource cost. The reward is
 
 $$
 r = z - 0.2 V - 0.2 C, \qquad C = \operatorname{clip}_{[0,1]}\left(\sum_j w_j \min(n_j / d_j, 1)\right).
 $$
 
-| 资源 | 权重 | 分母 |
+| Resource | Weight | Denominator |
 | --- | ---: | ---: |
-| 工具调用 | 0.35 | 8 |
-| 策略调用 | 0.20 | 6 |
-| 检查帧数 | 0.25 | 当前套件帧预算 |
-| 输入 token | 0.15 | 20,000 |
-| 输出 token | 0.05 | 1,024 |
+| Tool calls | 0.35 | 8 |
+| Policy calls | 0.20 | 6 |
+| Frames inspected | 0.25 | Suite frame budget |
+| Input tokens | 0.15 | 20,000 |
+| Output tokens | 0.05 | 1,024 |
 
-组内奖励减去均值再除以总体标准差加 $10^{-7}$。答对轨迹只保留正优势。答错轨迹只保留负优势，裁判指明的失败步骤使用全额，其余乘 0.25。论文规定没有有效失败位置时把负优势均匀分配到该轨迹的助手步骤。
+Within each group, subtract the mean reward and divide by the population standard deviation plus $10^{-7}$. Correct trajectories retain only positive advantages. Incorrect trajectories retain only negative advantages. Steps identified by the judge receive the full negative advantage, and other steps receive 0.25 times that value. When the judge identifies no valid failure step, the paper assigns the same negative advantage to every assistant step in that trajectory.
 
-[策略实现](../helo/policy.py)保存每轮真实输入张量和生成 token。在第一次更新前计算并固定整批旧策略对数概率。每轮只取映射到助手输出的预测位置，工具消息、图像、技能和历史上下文不作为训练目标。目标采用 0.2 的 PPO 比率裁剪和 0.01 的熵奖励，无参考策略 KL。视觉模块冻结。语言参数使用 AdamW，学习率 1e-6，权重衰减 0.01，全局梯度裁剪 1.0。
+The [policy implementation](../helo/policy.py) saves the actual input tensors and generated tokens for each turn. Before the first update, it computes and fixes the old policy's log probabilities for the entire batch. Only assistant output tokens contribute to the objective. Tool responses, images, injected skills, and conversation history serve as context. The objective uses a PPO ratio clip of 0.2 and an entropy bonus of 0.01, with no reference-policy KL term. The visual module stays frozen. AdamW updates the language parameters with a learning rate of 1e-6, weight decay of 0.01, and a global gradient norm limit of 1.0.
 
-同一库下比较初始策略和候选权重。若平均奖励上升，同时准确率下降或有效引用率下降超过 `xi`，该候选无法入选。只选择准确率严格高于初始策略的合格最佳权重。每次阶段切换都重新采样，磁盘上的轨迹仅供审计。
+The initial policy and candidate checkpoints use the same library during validation. A checkpoint is ineligible if mean reward rises while accuracy falls or the valid citation rate drops by more than `xi`. The highest-accuracy eligible checkpoint replaces the initial policy only if it strictly improves accuracy. Each stage transition starts with fresh rollouts. Saved traces serve only as audit records.
 
-## 分布式训练
+## Distributed training
 
-默认一批 128 条轨迹，即 16 道题，每个小批 16 条，更新两轮。每个进程收集完整的同题组。进程数需整除每批问题数和小批轨迹数。每轮遍历一次打乱的训练集，末尾不足一个完整全局批的题目不参加该轮 HPO。
+The default batch contains 128 trajectories from 16 questions. Training uses minibatches of 16 trajectories over two epochs. Each worker collects entire groups for its assigned questions. The worker count must divide both the number of questions per batch and the number of trajectories per minibatch. Each HPO block makes one pass through the shuffled training set and omits the final incomplete global batch.
 
-[分片优化器](../helo/distributed.py)在每张 GPU 上放一份 BF16 策略，按参数大小分配 FP32 主权重与 Adam 状态。各进程按动作累积梯度，汇总后用全局助手 token 数归一化，计算全局范数并裁剪。每个进程更新其负责的参数，再广播新权重。
+The [sharded optimizer](../helo/distributed.py) keeps a BF16 policy replica on each GPU and distributes FP32 master weights and Adam states by parameter size. Workers accumulate gradients over actions, reduce them, normalize by the global assistant token count, and clip the global gradient norm. Each worker updates the parameters it owns and broadcasts their new values.
 
-两台各有 8 张策略卡的机器可执行下列命令。为两台机器设置相同的 `MASTER_ADDR` 和各自的 `NODE_RANK`（0 或 1），使用相同的共享目录。配置中的服务地址须从两台机器均可访问。
+For two machines with eight policy GPUs each, run the following command on both machines. Set `MASTER_ADDR` to the same address on both nodes and set `NODE_RANK` to 0 on one node and 1 on the other. Use the same shared directory and a frozen service endpoint reachable from both machines.
 
 ```bash
 torchrun --nnodes=2 --nproc-per-node=8 --node-rank="$NODE_RANK" \
@@ -90,25 +90,25 @@ torchrun --nnodes=2 --nproc-per-node=8 --node-rank="$NODE_RANK" \
   --eval data/eval.jsonl --out runs/helo
 ```
 
-如需从已完成的轮次继续实验，用 `--bundle runs/helo/block-1.json` 作为新实验起点，指向新输出目录，并在配置中设置计划追加的轮数。每个 HPO 阶段独立初始化优化器。该入口按完整轮次加载模型和库，不恢复未完成小批的优化器状态。
+To continue from a completed block, start a new run with `--bundle runs/helo/block-1.json`, choose a fresh output directory, and pass a TOML file with the desired number of additional blocks via `--config`. This loads the selected model and library at a block boundary. Each HPO stage initializes a new optimizer. Mid-minibatch optimizer state is not restored.
 
-### 对照实验
+### Controlled experiments
 
-- 静态库直接运行 `helo evaluate --library configs/library.json`，并传入清单与输出目录。
-- 仅更新技能库或仅训练策略时，将训练模式改为 `hsso` 或 `hpo`。
-- 单次 HSSO → HPO 将配置中的 `blocks` 设为 1，使用 `joint`。
-- 比较标准 GRPO 时将 `hpo.credit` 设为 `"standard"`，同一轨迹的助手 token 使用同一组内标准化优势。保持其他变量相同。
+- **Static library.** Run `helo evaluate --library configs/library.json` with an input manifest and output directory.
+- **Library or policy optimization alone.** Set the training mode to `hsso` or `hpo`, respectively.
+- **One HSSO → HPO pass.** Set `blocks = 1` and use `--mode joint`.
+- **Standard GRPO.** Set `hpo.credit` to `"standard"` and keep other settings fixed. Every assistant token in a trajectory then receives the same group-standardized advantage.
 
-## 实现选择
+## Implementation choices
 
-下列细节在论文中没有给出可直接加载的完整工件或唯一设置。复现实验时应连同配置、数据版本和模型版本一起记录。
+The manuscript leaves some settings unspecified and does not include all original artifacts. Record the following choices alongside the configuration, dataset versions, and model revisions when reporting a run.
 
-| 项目 | 本仓库的选择 |
+| Component | Choice in this repository |
 | --- | --- |
-| 初始技能和提示 | 手写起始库，按词触发路由，使用单行动作协议。提示词见 [runtime.py](../helo/runtime.py)、[services.py](../helo/services.py) 和 [hsso.py](../helo/hsso.py) |
-| 裁判、编辑和视觉工具 | 用独立冻结的 Qwen3.5-9B 服务，温度为 0。ASR 使用 Whisper Small |
-| 检索与聚类 | 以候选数表示答案空间，对工具和模态集合、动作转移集合计算二值余弦相似度，按模式轮流选成功样本。技能检索用词集合余弦相似度 |
-| 视频采样 | 将图像长边限制在 384 像素。粗采样后以低分辨率帧差或平均颜色变化定位细查区间。NExT-QA 和 STAR 均采用 64 帧预算 |
-| 训练与验证 | 每个交替块各做一轮 HSSO 和一遍 HPO 训练池。HSSO 与评测使用贪心解码，评测动作上限 16。每 100 批以及阶段末尾验证，`xi=0.01`，随机种子 42 |
-| 违规与引用 | 每次违反动作协议计一次。有效引用率为通过门控且带有证据引用的题数占全部题数的比例 |
-| 数据与结果 | 训练与验证视频由输入清单决定。论文完整划分和训练权重未提供。小模型测试验证计算流程，无法据此推断 9B 的准确率 |
+| Initial skills and prompts | A hand-written library, keyword routing, and one action per line. See [runtime.py](../helo/runtime.py), [services.py](../helo/services.py), and [hsso.py](../helo/hsso.py) for the prompts. |
+| Judge, editor, and vision tools | A separate frozen Qwen3.5-9B service at temperature 0. Whisper Small handles speech recognition. |
+| Retrieval and clustering | The number of options represents the answer space. Binary cosine similarity compares sets of tool–modality pairs and action transitions. Successful examples rotate across patterns. Skill retrieval uses cosine similarity over word sets. |
+| Video sampling | Images have a maximum long edge of 384 pixels. Low-resolution frame differences or changes in mean color guide finer sampling after the coarse pass. NExT-QA and STAR each use a 64-frame budget. |
+| Training and validation | Each joint block contains one HSSO round and one HPO pass through the training pool. HSSO and evaluation use greedy decoding. Evaluation allows 16 actions. Validation runs every 100 batches and at stage end. The default tolerance is `xi=0.01` and the seed is 42. |
+| Violations and citations | Each action protocol violation counts once. The valid citation rate is the fraction of all questions with an accepted answer citing evidence. |
+| Data and results | Input manifests determine the training and validation videos. The original split lists and trained weights were unavailable. Tiny-model tests verify the computation and do not estimate 9B accuracy. |

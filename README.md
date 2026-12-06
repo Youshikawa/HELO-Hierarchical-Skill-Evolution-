@@ -1,22 +1,16 @@
-# HELO · 长视频问答的分层技能演化
+# HELO · Hierarchical Skill Evolution for Long-Video Understanding
 
-[English](README.en.md) · [数据准备](docs/data.md) · [训练细节与复现边界](docs/method.md) · [默认配置](configs/paper.toml)
+[Quickstart](#quickstart) · [Training](#training) · [Batch inference and evaluation](#batch-inference-and-evaluation) · [Data guide](docs/data.md) · [Method](docs/method.md) · [Chinese version](README.zh-CN.md)
 
-HELO 让视频问答模型先找证据，再解释证据，最后选择答案。每个回答都可以追溯到工具调用、视频时间和证据编号。这个仓库实现了论文 *Hierarchical Skill Evolution for Long-Video Understanding through Library and Policy Optimization* 的多选问答流程，包括 **HSSO 技能库优化**、**HPO 策略训练**和两者交替执行的调度器。
+HELO answers multiple-choice questions about long videos. It selects a skill, inspects relevant frames or audio, and records timestamped evidence. Each answer cites the observations that support it. You can inspect the full sequence of actions to see where a prediction went wrong.
 
-| 你想做什么 | 从哪里开始 |
-| --- | --- |
-| 在自己的视频上问一道选择题 | [单模型推理](#单模型推理) |
-| 一次处理多段视频，查看证据和准确率 | [批量预测与评测](#批量预测与评测) |
-| 从官方训练标注开始训练 | [准备数据](#准备数据) → [运行训练](#运行训练) |
-| 复用训练选出的权重和技能库 | [读取训练产物](#读取训练产物) |
-| 核对奖励、失败归因和模型选择 | [算法与实现对照](docs/method.md) |
+This repository implements *Hierarchical Skill Evolution for Long-Video Understanding through Library and Policy Optimization*. It includes the [initial skill library](configs/library.json), [experiment settings](configs/paper.toml), training and inference code, and converters for seven evaluation suites.
 
-**复现范围**　仓库提供可运行的算法实现、初始技能库、实验配置和测试。基础权重来自 [Qwen3.5-9B](https://huggingface.co/Qwen/Qwen3.5-9B)。论文使用的起始技能文件、裁判提示词、精确划分和最终权重没有随稿件提供。相应的重建选择见[复现说明](docs/method.md#实现选择)。仓库没有发布经过完整训练的模型或独立复测的榜单成绩。
+**Reproduction status.** The implementation starts from [Qwen3.5-9B](https://huggingface.co/Qwen/Qwen3.5-9B). The manuscript left some details unspecified, including the original skill files, judge prompts, and exact video splits. The [implementation notes](docs/method.md#implementation-choices) document the choices made here. Trained HELO weights and independently reproduced benchmark scores are unavailable.
 
-## 安装
+## Quickstart
 
-推荐在 Linux、Python 3.12 和支持 BF16 的 NVIDIA GPU 上运行。以下命令从仓库根目录执行。FFmpeg 需要在 `PATH` 中，语音识别会调用它。
+Use Python 3.12 and a BF16-capable NVIDIA GPU. Install FFmpeg on your `PATH` for speech transcription and the audio tests. Run the commands below from the repository root after cloning.
 
 ```bash
 git clone https://github.com/Youshikawa/HELO-Hierarchical-Skill-Evolution-.git HELO
@@ -28,11 +22,9 @@ python -m pip install -e '.[benchmarks,dev]'
 helo --help
 ```
 
-首次加载时，Transformers 会下载模型。使用本地权重时，在 [configs/paper.toml](configs/paper.toml) 中把顶层 `model` 改为模型目录的绝对路径。训练和推理均可显式传入 `--config 路径` 或 `--device cpu`。CPU 使用 FP32，运行 9B 模型需要较大内存。
+### Ask a question with one model
 
-## 单模型推理
-
-生成一个 4 秒视频。画面中的方块由红变蓝，参考答案为 B。这个示例只用 [本地视觉技能库](examples/frames.json)，不依赖裁判服务。
+Generate a four-second video of a square changing from red to blue. The [example library](examples/frames.json) uses local frame extraction, clips, and crops, so this example runs without a separate judge.
 
 ```bash
 python examples/prepare_demo.py
@@ -42,21 +34,25 @@ helo ask --library examples/frames.json \
   --options Red Blue Green Yellow
 ```
 
-换成自己的文件即可提问。选项按输入顺序对应 A、B、C 等字母。含空格的选项用引号包住。示例的预期答案用于人工检查，模型实际生成的动作和答案由运行结果决定。
+The first run downloads the base model. To use a local checkpoint, set the top-level `model` in [configs/paper.toml](configs/paper.toml) to its absolute directory. Pass `--config path/to/config.toml` to select a different configuration. Use `--device cpu` for FP32 execution if you have sufficient memory.
 
-| 输出字段 | 如何阅读 |
+Options are labeled A, B, C, and so on in the order supplied. The reference answer for this video is **B**. To try your own video, replace the file path, question, and options. Quote each option that contains spaces.
+
+### Read the evidence trace
+
+| Field | What it tells you |
 | --- | --- |
-| `answer`、`citations` | 已通过证据门控的选项字母和证据 ID。步数用尽仍未通过时为 `null` 和空列表 |
-| `ledger` | 每条证据的模态、片段内秒数、实际帧时间、区域、内容和置信度 |
-| `steps`、`opened` | 助手动作、工具返回值、打开的技能及顺序 |
-| `violations` | 提前提交、无效技能、重复调用等协议违规 |
-| `frames`、`inputs`、`outputs` | 实际检查的帧数和各轮累计输入、输出 token 数 |
+| `answer`, `citations` | The selected letter and the evidence IDs supporting it. If the action budget expires without a grounded answer, the result is `null` with no citations and scores zero. |
+| `ledger` | The modality, clip-relative time span, frame timestamps, region, content, and confidence of each observation. |
+| `steps`, `opened` | The sequence of assistant actions, tool results, and skills opened. |
+| `violations` | Protocol violations such as premature answers, invalid skill IDs, and duplicate calls. |
+| `frames`, `inputs`, `outputs` | Frames inspected and cumulative input and output token counts. |
 
-## 完整工具与固定裁判
+## Full tool library and frozen judge
 
-完整技能库支持抽帧、连续短片段、裁剪、字幕、ASR、OCR、事件定位、时间定位和区域定位。OCR 与定位工具、失败裁判和技能编辑器共用一个**固定权重的多模态服务**。训练过程中只有策略进程更新权重。服务会接收所需的提示、视频帧和训练诊断信息，请将地址配置到有权处理这些数据的设备上。
+The full library adds subtitles, speech recognition, OCR, event localization, temporal grounding, and visual grounding. OCR and grounding share a frozen multimodal service with the failure judge and skill editor. During diagnosis, the service receives training references alongside the relevant frames and trace. Run it on infrastructure authorized to process those inputs.
 
-在独立 Python 环境和独立 GPU 上启动支持 Qwen3.5 与 [JSON 约束输出](https://docs.vllm.ai/en/latest/features/structured_outputs/)的 vLLM。下面以本机端口 8000 为例。
+Start [vLLM with structured outputs](https://docs.vllm.ai/en/latest/features/structured_outputs/) in a separate environment. This example reserves GPU 0 for the frozen model.
 
 ```bash
 python3.12 -m venv .venv-judge
@@ -66,7 +62,7 @@ CUDA_VISIBLE_DEVICES=0 .venv-judge/bin/vllm serve Qwen/Qwen3.5-9B \
   --limit-mm-per-prompt '{"image":160,"video":0}'
 ```
 
-在另一个终端激活策略环境。下面的命令将推理进程放在另一块卡上。
+In a second terminal, run the policy on GPU 1 with the full library.
 
 ```bash
 source .venv/bin/activate
@@ -74,30 +70,54 @@ CUDA_VISIBLE_DEVICES=1 helo ask --video data/demo/square.mp4 \
   --question "What color is the square at the end?" --options Red Blue Green Yellow
 ```
 
-跨机器部署时，把配置中的 `services.url` 指向固定服务的 `/v1/chat/completions`，并保持 `services.model` 与服务名一致。ASR 按需加载 [Whisper Small](https://huggingface.co/openai/whisper-small)，默认使用 CPU。服务或解码器报错时进程直接报错。不会重试、补答案、切换模型或跳过样本。
+For a remote service, set `services.url` to its `/v1/chat/completions` endpoint and `services.model` to the served model name. Every worker must be able to reach it. Speech recognition loads [Whisper Small](https://huggingface.co/openai/whisper-small) on CPU when requested. Service and decoder errors stop the run.
 
-## 准备数据
+## Prepare data
 
-每行 JSON 表示一个问题。视频相对路径以清单所在目录为基准。带标签的最小示例可直接查看 `data/demo/qa.jsonl`。
+Store one question per line in a UTF-8 JSONL manifest. Relative media paths resolve from the manifest directory. The quickstart writes the following record to `data/demo/qa.jsonl`.
 
 ```json
 {"id":"square-color","video_id":"demo/square","suite":"custom","video":"square.mp4","question":"What color is the square at the end?","options":["Red","Blue","Green","Yellow"],"answer":"B"}
 ```
 
-下载 [NExT-QA](https://github.com/doc-doc/NExT-QA) 和 [STAR](https://github.com/csbobby/STAR_Benchmark) 官方训练标注及视频，按[目录说明](docs/data.md)放置。以下命令合并两个训练集，再按视频留出 5% 作本地验证。这个比例是示例选择。有现成的独立验证清单时，直接使用它和完整的训练池。
+Use a stable `video_id` for every clip from the same source. See the [manifest format](docs/data.md#jsonl-format) for clip boundaries, JPEG frame directories, and subtitles.
+
+1. Download `train.csv`, `map_vid_vidorID.json`, and the videos from [NExT-QA](https://github.com/doc-doc/NExT-QA).
+2. Download `STAR_train.json` and the Charades videos from [STAR](https://github.com/csbobby/STAR_Benchmark).
+3. Follow the [directory layout](docs/data.md#training-data) and build the training pool.
 
 ```bash
 helo prepare --nextqa data/nextqa --next-videos data/NExTVideo \
   --star data/star --star-videos data/Charades_v1_480 --out data/pool.jsonl
+```
+
+The optional split below reserves 5% of source videos for local validation. If you already have a fixed validation split, use your own disjoint manifests.
+
+```bash
 helo split --input data/pool.jsonl --fraction 0.05 --seed 42 \
   --train data/train.jsonl --val data/val.jsonl
 ```
 
-另外准备一份视频互斥的 `data/eval.jsonl`。[七个评测集的转换命令](docs/data.md#评测集转换)包括标注、字幕和帧目录的用法。训练只用这份清单检查划分并记录文件摘要。最终评分要单独运行 `helo evaluate`。
+Prepare a separate evaluation manifest. This example uses LVBench. The [benchmark guide](docs/data.md#benchmark-conversion) covers all seven suites.
 
-## 运行训练
+```bash
+python -m helo.benchmarks LVBench --annotations data/lv/video_info.meta.jsonl \
+  --videos data/lv/videos --out data/eval.jsonl
+```
 
-在所有策略进程均可访问固定服务和同一文件系统的环境中运行。输出目录须为新目录。默认配置执行三轮，每轮先优化技能库，再固定技能库训练语言参数。论文报告的训练规模为 16 张 H20，约一周。本实现的吞吐和显存占用取决于视频、模型服务和设备。
+Training checks video IDs and resolved file paths across all three splits. Training examples drive edits and gradients. Validation determines which edits and checkpoints to keep. Run final evaluation separately on the held-out videos.
+
+## Training
+
+The default schedule runs three blocks. Each block edits the library with a fixed policy, collects fresh trajectories with the selected library, then updates the language parameters while keeping the vision module frozen.
+
+| Mode | What changes |
+| --- | --- |
+| `--mode hsso` | Hierarchical Skill Self-Optimization edits skills, attributes validation gains to individual edits, prunes, and evaluates the rebuilt library. |
+| `--mode hpo` | Hierarchical Policy Optimization trains the policy with group-relative advantages weighted by the steps implicated in each failure. |
+| `--mode joint` | HSSO and HPO alternate, with fresh rollouts at every switch. |
+
+The example uses 16 policy GPUs and a separate frozen service. All workers need access to the same filesystem. Choose a new output directory for each run.
 
 ```bash
 torchrun --standalone --nproc-per-node=16 -m helo train \
@@ -106,41 +126,35 @@ torchrun --standalone --nproc-per-node=16 -m helo train \
   --out runs/helo
 ```
 
-16 个策略进程各占一张 GPU，以上命令假设固定服务另有资源。多节点启动、批大小约束和对照实验见[训练说明](docs/method.md#分布式训练)。在单进程下直接使用 `helo train`，需要能容纳完整权重、梯度和优化器状态。
+The default batch contains 16 questions × 8 trajectories. Each minibatch contains 16 trajectories, with two GRPO epochs per batch. The worker count must divide both the number of questions per batch and the number of trajectories per minibatch. See [distributed training](docs/method.md#distributed-training) for multi-node commands and [controlled experiments](docs/method.md#controlled-experiments) for ablations.
 
-| 训练模式 | 每轮更新 | 适用实验 |
-| --- | --- | --- |
-| `--mode hsso` | 固定策略，编辑技能，按验证结果剪枝并复测 | 测量技能库优化的收益 |
-| `--mode hpo` | 固定输入库，更新语言参数，验证并选择权重 | 静态库或已有技能库上的策略训练 |
-| `--mode joint` | HSSO 后重新采样，再执行 HPO | 论文的交替训练流程 |
+### Use the selected checkpoint
 
-### 读取训练产物
-
-**推理时使用 `runs/helo/selected.json`。** 它记录了最后一轮选中的权重和技能库。加载时同时读取实验目录中的 `config.json`，可用 `--config` 显式指定另一份配置。如果一轮模型更新没有改善验证准确率，选中的模型会保持不变。使用同一目录下的 `block-1.json` 等文件可以评测指定轮次。移动实验时保留整个目录结构。
+**Use `runs/helo/selected.json` for inference.** It pairs the selected policy with its skill library. If no eligible checkpoint improves validation accuracy, the previous policy stays selected. The bundle reads the saved `config.json` unless you supply `--config`. Keep the run directory together when moving it.
 
 ```text
 runs/helo/
-├── config.json              # 本次实验配置
-├── inputs.json              # 三份数据清单的 SHA-256
+├── config.json              # Resolved experiment settings
+├── inputs.json              # SHA-256 digests of the three manifests
 ├── initial-library.json
-├── selected.json            # 当前选中的权重与技能库
-├── block-1.json
+├── selected.json            # Selected policy and library
+├── block-1.json             # Pair selected at the end of block 1
 └── block-1/
-    ├── traces-0.jsonl       # HSSO 轨迹、诊断和引用
-    ├── lessons.jsonl        # 失败与成功配对、编辑审核
-    ├── edits.json           # 候选技能改动
-    ├── gate.json            # 逐项贡献、回归数和晋级结果
-    ├── library.json         # 本轮确定的技能库
-    ├── groups-0.jsonl       # HPO 新轨迹、奖励和逐步优势
-    ├── updates.jsonl        # 损失、token 数和梯度范数
-    └── selection.json       # 验证指标、完整性告警和选中步骤
+    ├── traces-0.jsonl       # Training traces and cited failure diagnoses
+    ├── lessons.jsonl        # Matched traces and edit reviews
+    ├── edits.json           # Proposed skill changes
+    ├── gate.json            # Attribution, regressions, and promotion decision
+    ├── library.json         # Selected skill library
+    ├── groups-0.jsonl       # Fresh HPO rollouts, rewards, and advantages
+    ├── updates.jsonl        # Loss, token counts, and gradient norms
+    └── selection.json       # Validation metrics and checkpoint eligibility
 ```
 
-只有刷新最佳合格验证分数的权重才会另存为 `policy-<step>/`。轨迹按进程分文件保存以供审计，切换优化阶段时重新采样。
+Each worker writes its own trace files. Checkpoints that improve the best eligible score are saved under `policy-<step>/`. Pass `--bundle runs/helo/block-1.json` to evaluate a specific block or start a new training run from it. Each HPO block starts with a fresh optimizer.
 
-## 批量预测与评测
+## Batch inference and evaluation
 
-无标签清单可省略 `answer`。以下两条命令分别用于提交预测和本地评分。使用初始模型时，去掉 `--bundle` 即可。使用精简视觉示例时，将其换为 `--library examples/frames.json`。
+Use `predict` for unlabeled data and `evaluate` for a manifest with reference letters. To use the base policy, omit `--bundle`. For the single-model example, replace it with `--library examples/frames.json`.
 
 ```bash
 helo predict --bundle runs/helo/selected.json \
@@ -150,11 +164,11 @@ helo evaluate --bundle runs/helo/selected.json \
   --input data/eval.jsonl --out runs/report
 ```
 
-`predictions.jsonl` 按输入顺序记录答案与证据编号，`traces-*.jsonl` 保留完整轨迹。`evaluate` 还会写入 `metrics.json`，各比率均以 0 到 1 表示。逐题准确率、套件宏平均、五套件均值、MLVU 任务均值和 Video-MME-v2 分组分数的含义见[指标说明](docs/data.md#指标)。
+Both commands write ordered answers and citations to `predictions.jsonl` and full traces to `traces-*.jsonl`. Evaluation also writes `metrics.json`. The [metrics guide](docs/data.md#metrics) explains exact match, citation rate, resource costs, suite averages, MLVU task averages, and Video-MME-v2 group scores.
 
-## 本地验证
+## Local verification
 
-下面的测试会生成短视频，创建随机初始化的小型 Qwen3.5，执行图文前向、反向更新、保存和重载。测试无需下载 9B 权重。双进程测试将分片更新与单进程 AdamW 逐参数对比。
+The tests generate short videos and use a tiny, randomly initialized Qwen3.5 model. They exercise multimodal inference, gradient updates, checkpoint reload, skill promotion, and checkpoint selection. The two-worker test compares sharded updates against single-process AdamW.
 
 ```bash
 python -m pytest -q
@@ -162,4 +176,4 @@ torchrun --nnodes=1 --nproc-per-node=2 --master-addr=127.0.0.1 \
   --master-port=29831 tests/distributed_step.py
 ```
 
-要定位一次错误，先查 `steps` 中的首次违规和对应的 `ledger` 条目，再看 [运行环境](helo/runtime.py)、[工具实现](helo/media.py)、[HSSO](helo/hsso.py)、[HPO](helo/hpo.py) 与 [训练调度](helo/schedule.py)。
+To investigate an unexpected prediction, follow its citations through the [runtime](helo/runtime.py) and [media tools](helo/media.py). For training decisions, inspect [HSSO](helo/hsso.py), [HPO](helo/hpo.py), and the [block schedule](helo/schedule.py).
