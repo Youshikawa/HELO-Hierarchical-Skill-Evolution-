@@ -1,0 +1,89 @@
+{
+  "skills": {
+    "detail": {
+      "id": "detail",
+      "layer": "P",
+      "triggers": [
+        "object",
+        "color",
+        "person",
+        "left",
+        "right",
+        "wearing",
+        "position"
+      ],
+      "procedure": "Start with frames uniformly covering the interval. Inspect a crop or short clip to resolve ambiguous details.",
+      "failure_modes": [
+        "Identity switch",
+        "Small detail lost in a full frame"
+      ],
+      "tools": [
+        "frames",
+        "clip",
+        "crop"
+      ],
+      "inputs": [
+        "video"
+      ],
+      "outputs": [
+        "visual",
+        "region"
+      ],
+      "version": 1,
+      "parent": null,
+      "status": "active"
+    },
+    "compare": {
+      "id": "compare",
+      "layer": "L",
+      "triggers": [
+        "which",
+        "what",
+        "where",
+        "who",
+        "how",
+        "object"
+      ],
+      "procedure": "Compare each candidate with visible details in the cited observations. Describe the distinguishing feature and report uncertainty when it is occluded.",
+      "failure_modes": [
+        "Relying on the most familiar object use"
+      ],
+      "tools": [],
+      "inputs": [
+        "evidence"
+      ],
+      "outputs": [
+        "judgment"
+      ],
+      "version": 1,
+      "parent": null,
+      "status": "active"
+    },
+    "mcq": {
+      "id": "mcq",
+      "layer": "T",
+      "triggers": [],
+      "procedure": "Map a supported judgment to the single best option. Request another look when the choices remain ambiguous.",
+      "failure_modes": [
+        "Submitting without supporting IDs",
+        "Choosing by option position"
+      ],
+      "tools": [],
+      "inputs": [
+        "any"
+      ],
+      "outputs": [
+        "answer"
+      ],
+      "version": 1,
+      "parent": null,
+      "status": "active"
+    }
+  },
+  "relations": {
+    "mcq": [
+      "detail",
+      "compare"
+    ]
+  }
+}

@@ -1,0 +1,362 @@
+{
+  "skills": {
+    "survey": {
+      "id": "survey",
+      "layer": "P",
+      "triggers": [
+        "scene",
+        "event",
+        "action",
+        "where",
+        "happens"
+      ],
+      "procedure": "Inspect the full interval with survey. Locate the decisive event and use a short clip to check both boundaries. Register timestamps and visible state changes.",
+      "failure_modes": [
+        "Missing the last event",
+        "Confusing a camera cut with motion"
+      ],
+      "tools": [
+        "survey",
+        "frames",
+        "clip",
+        "event",
+        "tvg"
+      ],
+      "inputs": [
+        "video"
+      ],
+      "outputs": [
+        "visual",
+        "event"
+      ],
+      "version": 1,
+      "parent": null,
+      "status": "active"
+    },
+    "detail": {
+      "id": "detail",
+      "layer": "P",
+      "triggers": [
+        "object",
+        "color",
+        "person",
+        "left",
+        "right",
+        "wearing",
+        "position"
+      ],
+      "procedure": "Sample the relevant interval, ground the named entity in one frame, then inspect its region at adjacent times. Keep identities and spatial anchors explicit.",
+      "failure_modes": [
+        "Identity switch",
+        "Small detail lost in a full frame"
+      ],
+      "tools": [
+        "survey",
+        "frames",
+        "clip",
+        "vg",
+        "crop",
+        "tvg"
+      ],
+      "inputs": [
+        "video"
+      ],
+      "outputs": [
+        "visual",
+        "region",
+        "event"
+      ],
+      "version": 1,
+      "parent": null,
+      "status": "active"
+    },
+    "language": {
+      "id": "language",
+      "layer": "P",
+      "triggers": [
+        "text",
+        "written",
+        "sign",
+        "read",
+        "say",
+        "says",
+        "speech",
+        "talk",
+        "subtitle",
+        "hear",
+        "audio"
+      ],
+      "procedure": "Locate the speaker or text. Read OCR or timed subtitles and transcribe speech in the same window. Preserve wording and align it with visible events.",
+      "failure_modes": [
+        "Wrong speaker",
+        "Dialogue outside the relevant scene"
+      ],
+      "tools": [
+        "survey",
+        "frames",
+        "ocr",
+        "asr",
+        "subtitles",
+        "tvg"
+      ],
+      "inputs": [
+        "video"
+      ],
+      "outputs": [
+        "visual",
+        "text",
+        "speech",
+        "event"
+      ],
+      "version": 1,
+      "parent": null,
+      "status": "active"
+    },
+    "timeline": {
+      "id": "timeline",
+      "layer": "L",
+      "triggers": [
+        "before",
+        "after",
+        "then",
+        "order",
+        "first",
+        "last",
+        "change",
+        "times"
+      ],
+      "procedure": "Order the cited observations by time. Compare start and end states and count distinct completed events only once. Mark gaps or conflicting identities as unresolved.",
+      "failure_modes": [
+        "Reversed order",
+        "Double-counting one event"
+      ],
+      "tools": [],
+      "inputs": [
+        "evidence"
+      ],
+      "outputs": [
+        "judgment"
+      ],
+      "version": 1,
+      "parent": null,
+      "status": "active"
+    },
+    "compare": {
+      "id": "compare",
+      "layer": "L",
+      "triggers": [
+        "which",
+        "what",
+        "where",
+        "who",
+        "how",
+        "object"
+      ],
+      "procedure": "Compare each candidate with visible details in the cited observations. Describe the distinguishing feature and report uncertainty when it is occluded.",
+      "failure_modes": [
+        "Relying on the most familiar object use"
+      ],
+      "tools": [],
+      "inputs": [
+        "evidence"
+      ],
+      "outputs": [
+        "judgment"
+      ],
+      "version": 1,
+      "parent": null,
+      "status": "active"
+    },
+    "cause": {
+      "id": "cause",
+      "layer": "L",
+      "triggers": [
+        "why",
+        "purpose",
+        "goal",
+        "reason",
+        "cause"
+      ],
+      "procedure": "Connect an observed action to its subsequent effect. Test alternative explanations against earlier context. Keep correlation and intention separate.",
+      "failure_modes": [
+        "Guessing a purpose from a single still"
+      ],
+      "tools": [],
+      "inputs": [
+        "evidence"
+      ],
+      "outputs": [
+        "judgment"
+      ],
+      "version": 1,
+      "parent": null,
+      "status": "active"
+    },
+    "align": {
+      "id": "align",
+      "layer": "L",
+      "triggers": [
+        "spoken",
+        "text",
+        "speech",
+        "sign",
+        "hear"
+      ],
+      "procedure": "Check whether the referenced words coincide with the relevant scene and speaker. Keep quoted language separate from inferred intent.",
+      "failure_modes": [
+        "Attributing a caption to the wrong shot"
+      ],
+      "tools": [],
+      "inputs": [
+        "evidence"
+      ],
+      "outputs": [
+        "judgment"
+      ],
+      "version": 1,
+      "parent": null,
+      "status": "active"
+    },
+    "mcq": {
+      "id": "mcq",
+      "layer": "T",
+      "triggers": [],
+      "procedure": "Map a supported judgment to the single best option. Request another look when the choices remain ambiguous.",
+      "failure_modes": [
+        "Submitting without supporting IDs",
+        "Choosing by option position"
+      ],
+      "tools": [],
+      "inputs": [
+        "any"
+      ],
+      "outputs": [
+        "answer"
+      ],
+      "version": 1,
+      "parent": null,
+      "status": "active"
+    },
+    "temporal": {
+      "id": "temporal",
+      "layer": "T",
+      "triggers": [
+        "before",
+        "after",
+        "first",
+        "last",
+        "next",
+        "then",
+        "times",
+        "order",
+        "during"
+      ],
+      "procedure": "Use temporal evidence that brackets the event. Check the direction of the question before selecting a letter.",
+      "failure_modes": [
+        "Submitting without supporting IDs",
+        "Choosing by option position"
+      ],
+      "tools": [],
+      "inputs": [
+        "visual|event|region"
+      ],
+      "outputs": [
+        "answer"
+      ],
+      "version": 1,
+      "parent": null,
+      "status": "active"
+    },
+    "intent": {
+      "id": "intent",
+      "layer": "T",
+      "triggers": [
+        "why",
+        "purpose",
+        "goal",
+        "reason",
+        "caused"
+      ],
+      "procedure": "Verify the causal outcome in context. Choose the option explaining the observed effect.",
+      "failure_modes": [
+        "Submitting without supporting IDs",
+        "Choosing by option position"
+      ],
+      "tools": [],
+      "inputs": [
+        "any"
+      ],
+      "outputs": [
+        "answer"
+      ],
+      "version": 1,
+      "parent": null,
+      "status": "active"
+    },
+    "verbal": {
+      "id": "verbal",
+      "layer": "T",
+      "triggers": [
+        "say",
+        "says",
+        "said",
+        "spoken",
+        "hear",
+        "written",
+        "read",
+        "caption",
+        "subtitle",
+        "text"
+      ],
+      "procedure": "Require a timed record of the words before mapping the judgment to a choice.",
+      "failure_modes": [
+        "Submitting without supporting IDs",
+        "Choosing by option position"
+      ],
+      "tools": [],
+      "inputs": [
+        "text|speech"
+      ],
+      "outputs": [
+        "answer"
+      ],
+      "version": 1,
+      "parent": null,
+      "status": "active"
+    }
+  },
+  "relations": {
+    "mcq": [
+      "survey",
+      "detail",
+      "language",
+      "compare",
+      "timeline",
+      "cause",
+      "align"
+    ],
+    "temporal": [
+      "survey",
+      "detail",
+      "language",
+      "timeline",
+      "compare",
+      "align"
+    ],
+    "intent": [
+      "survey",
+      "detail",
+      "language",
+      "cause",
+      "compare",
+      "timeline"
+    ],
+    "verbal": [
+      "language",
+      "survey",
+      "align",
+      "compare",
+      "timeline"
+    ]
+  }
+}

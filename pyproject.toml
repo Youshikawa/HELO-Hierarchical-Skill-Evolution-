@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "helo-videoqa"
+version = "0.1.0"
+description = "Hierarchical skill evolution and policy optimization for long-video QA"
+requires-python = ">=3.11"
+dependencies = [
+  "torch==2.11.0", "torchvision==0.26.0", "transformers==5.7.0",
+  "accelerate>=1.10,<2", "av>=15,<20", "pillow>=11", "numpy>=2",
+  "ijson>=3.3", "pydantic>=2.10,<3", "httpx>=0.28,<1",
+]
+
+[project.optional-dependencies]
+benchmarks = ["pyarrow>=17", "srt>=3.5"]
+dev = ["pytest>=8", "ruff>=0.12"]
+
+[project.scripts]
+helo = "helo.cli:main"
+
+[tool.setuptools]
+packages = ["helo"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

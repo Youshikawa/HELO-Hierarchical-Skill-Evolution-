@@ -1,0 +1,66 @@
+seed = 42
+model = "Qwen/Qwen3.5-9B"
+blocks = 3
+eval_horizon = 16
+max_new_tokens = 768
+image_side = 384
+
+[services]
+url = "http://127.0.0.1:8000/v1/chat/completions"
+model = "Qwen/Qwen3.5-9B"
+asr = "openai/whisper-small"
+asr_device = "cpu"
+
+[hsso]
+rollouts = 1
+horizon = 16
+fail_cap = 8
+success_cap = 4
+match = 0.60
+sub = 0.82
+cluster = 0.86
+high = 0.82
+low = 0.55
+epsilon = 0.02
+rho = 0
+delta = 0.3
+
+[hpo]
+group = 8
+horizon = 6
+temperature = 0.7
+top_p = 0.90
+top_k = 50
+lambda_v = 0.2
+lambda_c = 0.2
+cost_weights = [0.35, 0.20, 0.25, 0.15, 0.05]
+tools = 8
+calls = 6
+inputs = 20000
+outputs = 1024
+gamma = 0.25
+eps_advantage = 1e-7
+clip = 0.2
+entropy = 0.01
+learning_rate = 1e-6
+weight_decay = 0.01
+batch = 128
+minibatch = 16
+epochs = 2
+grad_clip = 1.0
+xi = 0.01
+eval_every = 100
+credit = "locus"
+
+# [maximum inspected frames, survey sampler]
+[suites]
+NExT-QA = [64, "uniform_event"]
+STAR = [64, "uniform_event"]
+MVBench = [64, "uniform_event"]
+EgoSchema = [96, "uniform_event"]
+Video-MME = [96, "uniform_scene"]
+Video-MME-v2 = [128, "event_ocr"]
+LongVideoBench = [160, "hierarchical"]
+LVBench = [160, "hierarchical"]
+MLVU = [144, "hierarchical"]
+custom = [96, "hierarchical"]
